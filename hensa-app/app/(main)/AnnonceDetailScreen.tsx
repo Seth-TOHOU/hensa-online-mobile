@@ -16,9 +16,8 @@ type Route = RouteProp<MainStackParamList, 'AnnonceDetail'>;
 const PRIORITY_CONFIG: Record<PriorityType, {
   label: string; color: string; icon: string;
 }> = {
-  urgent:    { label: 'Urgent',    color: '#DC2626', icon: 'alert-circle'      },
-  important: { label: 'Important', color: '#D97706', icon: 'warning'           },
-  normal:    { label: 'Normal',    color: '#059669', icon: 'information-circle' },
+  high:    { label: 'Urgent',    color: '#DC2626', icon: 'alert-circle'     },
+  normal:    { label: 'Normal',    color: '#059669', icon: 'information-circle'},
 };
 
 const AUDIENCE_CONFIG: Record<AudienceType, {
@@ -70,8 +69,9 @@ const AnnonceDetailScreen: FC = () => {
     );
   }
 
-  const priority = PRIORITY_CONFIG[annonce.priority];
-  const audience = AUDIENCE_CONFIG[annonce.audience];
+  // 🟢 Remplacement sécurisé dans AnnonceDetailScreen.tsx
+const priority = PRIORITY_CONFIG[annonce.priority] || PRIORITY_CONFIG['normal'];
+const audience = AUDIENCE_CONFIG[annonce.audience] || AUDIENCE_CONFIG['Tous'];
 
   const formattedDate = new Date(annonce.created_at).toLocaleDateString('fr-FR', {
     weekday: 'long', day: '2-digit', month: 'long', year: 'numeric',

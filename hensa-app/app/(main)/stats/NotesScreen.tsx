@@ -1,32 +1,22 @@
-import { FC } from 'react';
+import React, { FC, useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View, Text, FlatList,
-  StyleSheet, TouchableOpacity,
+  StyleSheet, ActivityIndicator, RefreshControl
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../../theme/ThemeContext';
 import AppHeader from '../../../components/AppHeader';
+import api from '../../../services/api'; // Ton instance Axios
 
 interface Note {
-  id:       number;
-  matiere:  string;
-  cc:       number;
-  examen:   number;
-  moyenne:  number;
-  credits:  number;
-  statut:   'VALIDE' | 'EN_COURS' | 'ECHEC';
+  id: number;
+  matiere: string;
+  cc: number;
+  examen: number;
+  moyenne: number;
+  credits: number;
+  statut: 'VALIDE' | 'EN_COURS' | 'ECHEC';
 }
-
-const MOCK_NOTES: Note[] = [
-  { id: 1, matiere: 'Développement Web Avancé',       cc: 15.0, examen: 14.0, moyenne: 14.4, credits: 6, statut: 'VALIDE'   },
-  { id: 2, matiere: 'Base de données',                cc: 12.5, examen: 13.0, moyenne: 12.8, credits: 4, statut: 'VALIDE'   },
-  { id: 3, matiere: 'Algorithmes & Structures',       cc: 11.0, examen: 10.5, moyenne: 10.7, credits: 4, statut: 'VALIDE'   },
-  { id: 4, matiere: 'Gestion de projet',              cc: 16.0, examen: 15.5, moyenne: 15.7, credits: 3, statut: 'VALIDE'   },
-  { id: 5, matiere: 'Systèmes d\'exploitation',       cc:  9.0, examen:  8.5, moyenne:  8.7, credits: 3, statut: 'ECHEC'    },
-  { id: 6, matiere: 'Anglais technique',              cc: 14.0, examen: 13.5, moyenne: 13.7, credits: 2, statut: 'VALIDE'   },
-  { id: 7, matiere: 'Sécurité informatique',          cc: 13.0, examen:  0.0, moyenne:  0.0, credits: 4, statut: 'EN_COURS' },
-  { id: 8, matiere: 'DevOps & Cloud',                 cc: 15.5, examen:  0.0, moyenne:  0.0, credits: 4, statut: 'EN_COURS' },
-];
 
 const STATUT_CONFIG = {
   VALIDE:   { label: 'Validé',   color: '#059669', bg: '#05966915' },
@@ -44,45 +34,111 @@ const getMoyenneColor = (m: number) => {
 const NotesScreen: FC = () => {
   const { colors } = useTheme();
 
-  const validees  = MOCK_NOTES.filter((n) => n.statut === 'VALIDE');
-  const moyGeneral = validees.length
-    ? (validees.reduce((s, n) => s + n.moyenne, 0) / validees.length).toFixed(2)
-    : '—';
+  // États pour les requêtes HTTP
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Fonction de récupération des notes
+  const fetchNotes = async (isRefreshing = false) => {
+    try {
+      if (isRefreshing) setRefreshing(true);
+      else setLoading(true);
+
+      // Remplacer l'URL par ton véritable endpoint dès qu'il est identifié
+      const response = await api.get<Note[]>('/notes'); 
+      setNotes(response.data);
+      setError(null);
+    } catch (err: any) {
+      setError(err.message ?? 'Impossible de récupérer vos notes');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchNotes();
+  }, []);
+
+  const onRefresh = useCallback(() => {
+    fetchNotes(true);
+  }, []);
+
+  // Calculs dynamiques basés sur les données reçues du serveur
+  const stats = useMemo(() => {
+    const validees = notes.filter((n) => n.statut === 'VALIDE');
+    const moyGeneral = validees.length
+      ? (validees.reduce((s, n) => s + n.moyenne, 0) / validees.length).toFixed(2)
+      : '—';
+    const creditsObtenus = validees.reduce((s, n) => s + n.credits, 0);
+
+    return {
+      moyGeneral,
+      valideesCount: validees.length,
+      creditsObtenus,
+    };
+  }, [notes]);
+
+  if (loading) {
+    return (
+      <View style={[styles.container, styles.center, { backgroundColor: colors.feed }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.container, { backgroundColor: colors.feed }]}>
       <AppHeader title="Notes & Moyennes" showBack />
 
-      {/* Résumé */}
+      {/* Résumé des performances */}
       <View style={[styles.summary, { backgroundColor: colors.primary }]}>
         <View style={styles.summaryItem}>
-          <Text style={styles.summaryValue}>{moyGeneral}</Text>
+          <Text style={styles.summaryValue}>{stats.moyGeneral}</Text>
           <Text style={styles.summaryLabel}>Moy. générale</Text>
         </View>
         <View style={styles.summaryDivider} />
         <View style={styles.summaryItem}>
-          <Text style={styles.summaryValue}>{validees.length}/{MOCK_NOTES.length}</Text>
+          <Text style={styles.summaryValue}>{stats.valideesCount}/{notes.length}</Text>
           <Text style={styles.summaryLabel}>Matières validées</Text>
         </View>
         <View style={styles.summaryDivider} />
         <View style={styles.summaryItem}>
-          <Text style={styles.summaryValue}>
-            {validees.reduce((s, n) => s + n.credits, 0)}
-          </Text>
+          <Text style={styles.summaryValue}>{stats.creditsObtenus}</Text>
           <Text style={styles.summaryLabel}>Crédits obtenus</Text>
         </View>
       </View>
 
+      {error && (
+        <View style={styles.errorBanner}>
+          <Ionicons name="alert-circle" size={18} color="#DC2626" />
+          <Text style={styles.errorText}>{error}</Text>
+        </View>
+      )}
+
       <FlatList
-        data={MOCK_NOTES}
+        data={notes}
         keyExtractor={(n) => n.id.toString()}
         contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />
+        }
+        ListEmptyComponent={
+          !error ? (
+            <View style={styles.emptyContainer}>
+              <Ionicons name="document-text-outline" size={48} color={colors.textLight} />
+              <Text style={[styles.emptyText, { color: colors.textLight }]}>Aucune note publiée pour le moment.</Text>
+            </View>
+          ) : null
+        }
         renderItem={({ item }) => {
-          const statutCfg = STATUT_CONFIG[item.statut];
+          const statutCfg = STATUT_CONFIG[item.statut] || STATUT_CONFIG.EN_COURS;
           return (
             <View style={[styles.noteCard, { backgroundColor: colors.card }]}>
-              {/* Header */}
+              {/* Entête du cours */}
               <View style={styles.noteHeader}>
                 <Text style={[styles.noteMatiere, { color: colors.text }]} numberOfLines={2}>
                   {item.matiere}
@@ -94,18 +150,18 @@ const NotesScreen: FC = () => {
                 </View>
               </View>
 
-              {/* Notes détail */}
+              {/* Ligne des notes détaillées */}
               <View style={styles.noteDetails}>
                 <View style={styles.noteDetailItem}>
                   <Text style={[styles.noteDetailLabel, { color: colors.textLight }]}>CC</Text>
                   <Text style={[styles.noteDetailValue, { color: colors.text }]}>
-                    {item.cc > 0 ? item.cc.toFixed(1) : '—'}
+                    {item.cc !== null && item.cc >= 0 ? item.cc.toFixed(1) : '—'}
                   </Text>
                 </View>
                 <View style={styles.noteDetailItem}>
                   <Text style={[styles.noteDetailLabel, { color: colors.textLight }]}>Examen</Text>
                   <Text style={[styles.noteDetailValue, { color: colors.text }]}>
-                    {item.examen > 0 ? item.examen.toFixed(1) : '—'}
+                    {item.examen !== null && item.examen >= 0 ? item.examen.toFixed(1) : '—'}
                   </Text>
                 </View>
                 <View style={styles.noteDetailItem}>
@@ -121,18 +177,18 @@ const NotesScreen: FC = () => {
                     styles.noteDetailMoyenne,
                     { color: getMoyenneColor(item.moyenne) },
                   ]}>
-                    {item.moyenne > 0 ? item.moyenne.toFixed(1) : '—'}
+                    {item.moyenne !== null && item.moyenne >= 0 ? item.moyenne.toFixed(1) : '—'}
                   </Text>
                 </View>
               </View>
 
-              {/* Barre de progression */}
+              {/* Barre visuelle de progression */}
               {item.moyenne > 0 && (
                 <View style={[styles.progressBar, { backgroundColor: colors.border }]}>
                   <View style={[
                     styles.progressFill,
                     {
-                      width: `${(item.moyenne / 20) * 100}%` as any,
+                      width: `${Math.min((item.moyenne / 20) * 100, 100)}%` as any,
                       backgroundColor: getMoyenneColor(item.moyenne),
                     },
                   ]} />
@@ -151,7 +207,7 @@ export default NotesScreen;
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-
+  center: { justifyContent: 'center', alignItems: 'center' },
   summary: {
     flexDirection: 'row',
     paddingVertical: 20,
@@ -161,15 +217,14 @@ const styles = StyleSheet.create({
   summaryValue:   { fontSize: 22, fontWeight: '800', color: '#fff' },
   summaryLabel:   { fontSize: 11, color: 'rgba(255,255,255,0.7)', marginTop: 4, textAlign: 'center' },
   summaryDivider: { width: 1, backgroundColor: 'rgba(255,255,255,0.2)' },
-
+  errorBanner: { flexDirection: 'row', alignItems: 'center', padding: 12, backgroundColor: '#FEE2E2', marginHorizontal: 16, marginTop: 16, borderRadius: 12, gap: 8 },
+  errorText: { color: '#B91C1C', fontSize: 13, fontWeight: '600', flex: 1 },
+  emptyContainer: { alignItems: 'center', justifyContent: 'center', paddingVertical: 60, gap: 8 },
+  emptyText: { fontSize: 14, textAlign: 'center' },
   noteCard: {
     borderRadius: 16,
     padding: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 2,
+    elevation: 1,
   },
   noteHeader: {
     flexDirection: 'row',
@@ -180,8 +235,7 @@ const styles = StyleSheet.create({
   },
   noteMatiere:   { flex: 1, fontSize: 15, fontWeight: '700', lineHeight: 21 },
   statutBadge:   { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, flexShrink: 0 },
-  statutText:    { fontSize: 12, fontWeight: '700' },
-
+  statText:    { fontSize: 12, fontWeight: '700' },
   noteDetails: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -191,7 +245,7 @@ const styles = StyleSheet.create({
   noteDetailLabel:   { fontSize: 11, marginBottom: 4 },
   noteDetailValue:   { fontSize: 15, fontWeight: '600' },
   noteDetailMoyenne: { fontSize: 17, fontWeight: '800' },
-
   progressBar:  { height: 5, borderRadius: 3, overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: 3 },
+  statutText: { fontSize: 11, fontWeight: '700' }
 });

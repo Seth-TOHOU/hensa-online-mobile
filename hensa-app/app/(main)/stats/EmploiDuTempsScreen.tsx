@@ -1,67 +1,126 @@
-import { FC, useState } from 'react';
+import React, { FC, useState, useEffect, useCallback } from 'react';
 import {
   View, Text, ScrollView,
-  TouchableOpacity, StyleSheet,
+  TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../../theme/ThemeContext';
 import AppHeader from '../../../components/AppHeader';
+import api from '../../../services/api'; // Ton instance Axios configurée
 
-interface Seance {
-  id:         number;
-  matiere:    string;
-  enseignant: string;
-  salle:      string;
-  debut:      string;
-  fin:        string;
-  couleur:    string;
+// Type exact renvoyé par le SEANCE_SELECT du backend
+interface BackendSeance {
+  id: number;
+  date: string; // Ex: "2026-05-22T00:00:00.000Z" ou "2026-05-22"
+  heure_debut: string; // Ex: "08:00:00"
+  heure_fin: string; // Ex: "10:00:00"
+  statut: 'PLANIFIEE' | 'TERMINEE' | 'ANNULEE';
+  type_cours: string;
+  enseignant_prenom: string;
+  enseignant_nom: string;
+  salle_nom: string;
+  matiere_nom: string | null;
+  cours_nom: string;
+  classe_nom: string;
 }
-
-type DaySchedule = Record<string, Seance[]>;
 
 const DAYS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
 const FULL_DAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
-
-const MOCK_SCHEDULE: DaySchedule = {
-  Lun: [
-    { id: 1, matiere: 'Développement Web Avancé', enseignant: 'TOKPEME Borgia', salle: 'Salle A1', debut: '08:00', fin: '10:00', couleur: '#1A73E8' },
-    { id: 2, matiere: 'Base de données',           enseignant: 'AÏKOU Jean',     salle: 'Salle B2', debut: '10:30', fin: '12:30', couleur: '#7C3AED' },
-    { id: 3, matiere: 'Gestion de projet',         enseignant: 'TOKPEME Borgia', salle: 'Salle A1', debut: '14:00', fin: '16:00', couleur: '#059669' },
-  ],
-  Mar: [
-    { id: 4, matiere: 'Algorithmes & Structures',  enseignant: 'AÏKOU Jean',     salle: 'Lab Info', debut: '08:00', fin: '11:00', couleur: '#D97706' },
-    { id: 5, matiere: 'Anglais technique',          enseignant: 'TOKPEME Borgia', salle: 'Salle C3', debut: '14:00', fin: '15:30', couleur: '#0891B2' },
-  ],
-  Mer: [
-    { id: 6, matiere: 'Sécurité informatique',     enseignant: 'AÏKOU Jean',     salle: 'Salle B2', debut: '09:00', fin: '12:00', couleur: '#DC2626' },
-  ],
-  Jeu: [
-    { id: 7, matiere: 'DevOps & Cloud',            enseignant: 'TOKPEME Borgia', salle: 'Lab Info', debut: '08:00', fin: '10:00', couleur: '#7C3AED' },
-    { id: 8, matiere: 'Développement Web Avancé',  enseignant: 'TOKPEME Borgia', salle: 'Salle A1', debut: '10:30', fin: '12:30', couleur: '#1A73E8' },
-  ],
-  Ven: [
-    { id: 9, matiere: 'Systèmes d\'exploitation',  enseignant: 'AÏKOU Jean',     salle: 'Lab Info', debut: '14:00', fin: '17:00', couleur: '#059669' },
-  ],
-  Sam: [],
-};
+const PALETTE_COULEURS = ['#1A73E8', '#7C3AED', '#059669', '#D97706', '#0891B2', '#009688'];
 
 const EmploiDuTempsScreen: FC = () => {
   const { colors } = useTheme();
-  const today = new Date().getDay();
-  const defaultDay = today >= 1 && today <= 6 ? DAYS[today - 1] : 'Lun';
-  const [activeDay, setActiveDay] = useState(defaultDay);
+  
+  // États pour les requêtes HTTP
+  const [allSeances, setAllSeances] = useState<BackendSeance[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const seances = MOCK_SCHEDULE[activeDay] ?? [];
+  // Gestion du jour sélectionné par défaut (Aujourd'hui, ou Lundi si on est dimanche)
+  const today = new Date().getDay(); // 0 = Dimanche, 1 = Lundi...
+  const defaultDay = today >= 1 && today <= 6 ? DAYS[today - 1] : 'Lun';
+  const [activeDay, setActiveDay] = useState<string>(defaultDay);
+
+  // Récupération des données depuis le backend
+  const fetchSchedule = async (isRefreshing = false) => {
+    try {
+      if (isRefreshing) setRefreshing(true);
+      else setLoading(true);
+
+      const response = await api.get<BackendSeance[]>('/cours/seances');
+      setAllSeances(response.data);
+      setError(null);
+    } catch (err: any) {
+      setError(err.message ?? 'Impossible de charger le planning');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchSchedule();
+  }, []);
+
+  const onRefresh = useCallback(() => {
+    fetchSchedule(true);
+  }, []);
+
+  // ── FILTRAGE ET CONVERSION DES SÉANCES DU JOUR ACTIF ───────────────────────
+  const getFilteredSeances = () => {
+    const targetDayIndex = DAYS.indexOf(activeDay); // 0 pour Lun, 1 pour Mar...
+    const targetDayNum = targetDayIndex + 1;       // 1 = Lundi, 2 = Mardi...
+
+    return allSeances
+      .filter((s) => {
+        if (!s.date) return false;
+        
+        // Sécurité anti-timezone : on isole la date brute YYYY-MM-DD
+        const rawDate = s.date.split('T')[0];
+        const [year, month, day] = rawDate.split('-').map(Number);
+        
+        // Instanciation locale pure
+        const sessionDate = new Date(year, month - 1, day);
+        return sessionDate.getDay() === targetDayNum;
+      })
+      .map((s, index) => {
+        // Attribution d'une couleur déterministe basée sur l'ID de la matière
+        const colorAccent = PALETTE_COULEURS[index % PALETTE_COULEURS.length];
+
+        return {
+          id: s.id,
+          matiere: s.matiere_nom ?? s.cours_nom ?? 'Cours',
+          enseignant: `M. ${s.enseignant_nom} ${s.enseignant_prenom?.charAt(0)}.`,
+          salle: s.salle_nom ?? 'Distanciel',
+          debut: s.heure_debut ? s.heure_debut.slice(0, 5) : '--:--', // "08:00:00" -> "08:00"
+          fin: s.heure_fin ? s.heure_fin.slice(0, 5) : '--:--',
+          isAnnule: s.statut === 'ANNULEE',
+          type: s.type_cours ?? 'CM',
+          couleur: s.statut === 'ANNULEE' ? '#EF4444' : colorAccent,
+        };
+      });
+  };
+
+  const seancesDuJour = getFilteredSeances();
+
+  if (loading) {
+    return (
+      <View style={[styles.container, styles.center, { backgroundColor: colors.feed }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.container, { backgroundColor: colors.feed }]}>
       <AppHeader title="Emploi du temps" showBack />
 
-      {/* Sélecteur de jours */}
+      {/* Sélecteur de jours horizontal */}
       <View style={[styles.daySelector, { backgroundColor: colors.background, borderBottomColor: colors.border }]}>
         {DAYS.map((day, i) => {
-          const isActive  = activeDay === day;
-          const isToday   = today === i + 1;
+          const isActive = activeDay === day;
+          const isToday = today === i + 1;
           return (
             <TouchableOpacity
               key={day}
@@ -89,29 +148,56 @@ const EmploiDuTempsScreen: FC = () => {
         })}
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView 
+        contentContainerStyle={styles.content} 
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />}
+      >
+        {error && (
+          <View style={styles.errorBanner}>
+            <Ionicons name="alert-circle" size={18} color="#EF4444" />
+            <Text style={styles.errorText}>{error}</Text>
+          </View>
+        )}
+
         <Text style={[styles.dayTitle, { color: colors.text }]}>
           {FULL_DAYS[DAYS.indexOf(activeDay)]}
         </Text>
 
-        {seances.length === 0 ? (
+        {seancesDuJour.length === 0 ? (
           <View style={styles.emptyDay}>
             <Ionicons name="cafe-outline" size={52} color={colors.border} />
             <Text style={[styles.emptyText, { color: colors.textLight }]}>
-              Pas de cours ce jour
+              Pas de cours programmé ce jour
             </Text>
           </View>
         ) : (
-          seances.map((s) => (
+          seancesDuJour.map((s) => (
             <View
               key={s.id}
-              style={[styles.seanceCard, { backgroundColor: colors.card }]}
+              style={[
+                styles.seanceCard, 
+                { backgroundColor: colors.card },
+                s.isAnnule && { opacity: 0.6 }
+              ]}
             >
               <View style={[styles.seanceBorder, { backgroundColor: s.couleur }]} />
               <View style={styles.seanceContent}>
-                <Text style={[styles.seanceMatiere, { color: colors.text }]}>
-                  {s.matiere}
-                </Text>
+                <View style={styles.headerRow}>
+                  <Text style={[
+                    styles.seanceMatiere, 
+                    { color: colors.text },
+                    s.isAnnule && { textDecorationLine: 'line-through' }
+                  ]}>
+                    {s.matiere}
+                  </Text>
+                  <View style={[styles.badge, { backgroundColor: `${s.couleur}15` }]}>
+                    <Text style={[styles.badgeText, { color: s.couleur }]}>
+                      {s.isAnnule ? 'ANNULÉ' : s.type}
+                    </Text>
+                  </View>
+                </View>
+                
                 <View style={styles.seanceRow}>
                   <Ionicons name="person-outline" size={13} color={colors.textLight} />
                   <Text style={[styles.seanceMeta, { color: colors.textLight }]}>{s.enseignant}</Text>
@@ -121,6 +207,7 @@ const EmploiDuTempsScreen: FC = () => {
                   <Text style={[styles.seanceMeta, { color: colors.textLight }]}>{s.salle}</Text>
                 </View>
               </View>
+
               <View style={styles.seanceTime}>
                 <Text style={[styles.seanceHeure, { color: s.couleur }]}>{s.debut}</Text>
                 <View style={[styles.seanceTimeLine, { backgroundColor: colors.border }]} />
@@ -138,7 +225,7 @@ export default EmploiDuTempsScreen;
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-
+  center: { justifyContent: 'center', alignItems: 'center' },
   daySelector: {
     flexDirection: 'row',
     paddingHorizontal: 12,
@@ -152,37 +239,35 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     gap: 4,
   },
-  dayLabel:  { fontSize: 13, fontWeight: '600' },
-  todayDot:  { width: 5, height: 5, borderRadius: 3 },
-
-  content:   { padding: 16, paddingBottom: 40 },
-  dayTitle:  { fontSize: 18, fontWeight: '800', marginBottom: 16 },
-
-  emptyDay:  { alignItems: 'center', paddingVertical: 60, gap: 12 },
+  dayLabel: { fontSize: 13, fontWeight: '600' },
+  todayDot: { width: 5, height: 5, borderRadius: 3 },
+  content: { padding: 16, paddingBottom: 40 },
+  dayTitle: { fontSize: 18, fontWeight: '800', marginBottom: 16 },
+  errorBanner: { flexDirection: 'row', alignItems: 'center', padding: 10, backgroundColor: '#FEE2E2', borderRadius: 10, marginBottom: 15, gap: 8 },
+  errorText: { color: '#B91C1C', fontSize: 12, flex: 1 },
+  emptyDay: { alignItems: 'center', paddingVertical: 60, gap: 12 },
   emptyText: { fontSize: 15 },
-
   seanceCard: {
     flexDirection: 'row',
     borderRadius: 16,
     marginBottom: 12,
     overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
     elevation: 2,
   },
-  seanceBorder:  { width: 5 },
+  seanceBorder: { width: 5 },
   seanceContent: { flex: 1, padding: 14, gap: 5 },
-  seanceMatiere: { fontSize: 15, fontWeight: '700', marginBottom: 4 },
-  seanceRow:     { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  seanceMeta:    { fontSize: 13 },
+  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 2, gap: 8 },
+  seanceMatiere: { fontSize: 15, fontWeight: '700', flex: 1 },
+  badge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
+  badgeText: { fontSize: 10, fontWeight: '800' },
+  seanceRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  seanceMeta: { fontSize: 13 },
   seanceTime: {
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 14,
     gap: 4,
   },
-  seanceHeure:    { fontSize: 13, fontWeight: '700' },
+  seanceHeure: { fontSize: 13, fontWeight: '700' },
   seanceTimeLine: { width: 1, height: 16 },
 });

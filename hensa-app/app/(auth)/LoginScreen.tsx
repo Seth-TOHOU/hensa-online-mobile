@@ -15,7 +15,8 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useNavigation } from '@react-navigation/native';
 import { AuthStackParamList } from '../../types/navigation';
 import useAuthStore from '../../store/authStore';
-import colors from '../../constants/colors';
+import { useTheme } from '../../theme/ThemeContext';
+import type { AppColors } from '../../theme/colors';
 
 type NavProp = NativeStackNavigationProp<AuthStackParamList, 'Login'>;
 
@@ -37,6 +38,8 @@ const validatePassword = (password: string): string | null => {
 
 const LoginScreen: FC = () => {
   const navigation = useNavigation<NavProp>();
+  const { colors } = useTheme();
+  const styles = makeStyles(colors);
 
   const storeLogin = useAuthStore((s) => s.login);
   const isLoading  = useAuthStore((s) => s.isLoading);
@@ -67,22 +70,19 @@ const LoginScreen: FC = () => {
 
     try {
       await storeLogin(email, password);
-      // Navigation vers Main automatique via AppNavigator
     } catch {
-      // L'erreur est déjà stockée dans storeError, rien à faire ici
+      // L'erreur est déjà stockée dans storeError
     }
   };
 
   // ── Rendu ───────────────────────────────────────────────────────────────────
 
   return (
-    <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-    >
+    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView
         contentContainerStyle={styles.container}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
       >
         {/* Logo / En-tête */}
         <View style={styles.header}>
@@ -201,9 +201,10 @@ export default LoginScreen;
 
 // ── Styles ────────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: AppColors) => StyleSheet.create({
   flex: {
     flex: 1,
+    justifyContent: 'flex-end',
     backgroundColor: colors.background,
   },
   container: {
@@ -255,7 +256,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: `${colors.danger}15`,
+    backgroundColor: `${colors.danger}20`,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,

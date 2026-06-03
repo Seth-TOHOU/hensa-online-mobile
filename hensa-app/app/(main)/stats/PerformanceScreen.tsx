@@ -1,25 +1,16 @@
-import { FC } from 'react';
+import { FC, useState, useEffect } from 'react';
 import {
-  View, Text, ScrollView, StyleSheet, Dimensions,
+  View, Text, ScrollView, StyleSheet, Dimensions, ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../../theme/ThemeContext';
 import AppHeader from '../../../components/AppHeader';
-
-const { width } = Dimensions.get('window');
+import api from '../../../services/api'; // Ton instance Axios configurée
 
 interface EvolutionPoint {
   semestre: string;
   moyenne:  number;
 }
-
-const EVOLUTION: EvolutionPoint[] = [
-  { semestre: 'S1', moyenne: 11.2 },
-  { semestre: 'S2', moyenne: 12.5 },
-  { semestre: 'S3', moyenne: 11.8 },
-  { semestre: 'S4', moyenne: 13.1 },
-  { semestre: 'S5', moyenne: 13.5 },
-];
 
 interface CompetenceItem {
   label:  string;
@@ -27,14 +18,11 @@ interface CompetenceItem {
   color:  string;
 }
 
-const COMPETENCES: CompetenceItem[] = [
-  { label: 'Développement',    score: 85, color: '#1A73E8' },
-  { label: 'Base de données',  score: 70, color: '#7C3AED' },
-  { label: 'Algorithmique',    score: 60, color: '#D97706' },
-  { label: 'Gestion projet',   score: 88, color: '#059669' },
-  { label: 'Sécurité',         score: 55, color: '#DC2626' },
-  { label: 'DevOps',           score: 72, color: '#0891B2' },
-];
+interface PerformanceData {
+  evolution: EvolutionPoint[];
+  competences: CompetenceItem[];
+  classement: string;
+}
 
 const MAX_MOYENNE = 20;
 const CHART_HEIGHT = 160;
@@ -42,19 +30,67 @@ const BAR_WIDTH = 36;
 
 const PerformanceScreen: FC = () => {
   const { colors } = useTheme();
+  const [loading, setLoading] = useState<boolean>(true);
+  const [data, setData] = useState<PerformanceData | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null); // <-- AJOUT DE L'ÉTAT D'ERREUR
 
-  const maxVal   = Math.max(...EVOLUTION.map((e) => e.moyenne));
-  const lastTwo  = EVOLUTION.slice(-2);
-  const trend    = lastTwo[1].moyenne - lastTwo[0].moyenne;
+  useEffect(() => {
+    const fetchPerformance = async () => {
+      try {
+        setErrorMsg(null);
+        const response = await api.get<PerformanceData>('/dashboard/performance');
+        setData(response.data);
+      } catch (error: any) {
+        console.error("Erreur lors de la récupération des performances:", error);
+        // On stocke le message d'erreur pour l'afficher à l'écran
+        setErrorMsg(error?.response?.data?.message || error?.message || "Impossible de charger les scores");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchPerformance();
+  }, []);
+
+  // 1. Si ça charge, on montre le loader
+  if (loading) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.feed, justifyContent: 'center' }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
+
+  // 2. Si on a une erreur ou pas de données, on affiche un message propre au lieu de tourner en boucle
+  if (errorMsg || !data) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.feed, justifyContent: 'center', alignItems: 'center', padding: 20 }]}>
+        <AppHeader title="Performance" showBack />
+        <Ionicons name="alert-circle-outline" size={50} color="#DC2626" style={{ marginBottom: 10 }} />
+        <Text style={{ color: colors.text, textAlign: 'center', fontSize: 16, fontWeight: '600' }}>
+          {errorMsg || "Aucune donnée disponible"}
+        </Text>
+      </View>
+    );
+  }
+
+  // 3. Si tout va bien, on extrait les données et on affiche la page
+  const { evolution, competences, classement } = data;
+  
+  const lastTwo  = evolution.slice(-2);
+  const trend    = lastTwo.length === 2 ? lastTwo[1].moyenne - lastTwo[0].moyenne : 0;
   const trendUp  = trend >= 0;
+  const lastMoy  = evolution[evolution.length - 1]?.moyenne || 0;
+
+  const matiereFaible = competences.reduce((min, p) => p.score < min.score ? p : min, competences[0] || { label: 'vos cours', score: 100 });
 
   return (
     <View style={[styles.container, { backgroundColor: colors.feed }]}>
-      <AppHeader title="Performance" showBack />
+    <AppHeader title="Performance" showBack />
+    
+    <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-
-        {/* KPIs */}
+        {/* KPIs dynamiques */}
         <View style={styles.kpiRow}>
           {[
             {
@@ -66,13 +102,13 @@ const PerformanceScreen: FC = () => {
             {
               icon:  'star',
               color: '#D97706',
-              value: `${EVOLUTION[EVOLUTION.length - 1].moyenne}`,
+              value: `${lastMoy}`,
               label: 'Dernière moy.',
             },
             {
               icon:  'podium',
               color: '#7C3AED',
-              value: '3ème',
+              value: classement,
               label: 'Classement',
             },
           ].map((kpi) => (
@@ -86,23 +122,21 @@ const PerformanceScreen: FC = () => {
           ))}
         </View>
 
-        {/* Graphique évolution */}
+        {/* Graphique évolution dynamique */}
         <View style={[styles.chartCard, { backgroundColor: colors.card }]}>
           <Text style={[styles.chartTitle, { color: colors.text }]}>
             Évolution de la moyenne
           </Text>
 
           <View style={styles.chart}>
-            {EVOLUTION.map((point, i) => {
+            {evolution.map((point, i) => {
               const barH = (point.moyenne / MAX_MOYENNE) * CHART_HEIGHT;
-              const isLast = i === EVOLUTION.length - 1;
+              const isLast = i === evolution.length - 1;
               return (
                 <View key={point.semestre} style={styles.barContainer}>
-                  {/* Valeur */}
                   <Text style={[styles.barValue, { color: isLast ? colors.primary : colors.textLight }]}>
                     {point.moyenne}
                   </Text>
-                  {/* Barre */}
                   <View style={[styles.barBg, { height: CHART_HEIGHT, backgroundColor: colors.border }]}>
                     <View style={[
                       styles.barFill,
@@ -112,7 +146,6 @@ const PerformanceScreen: FC = () => {
                       },
                     ]} />
                   </View>
-                  {/* Label */}
                   <Text style={[styles.barLabel, { color: colors.textLight }]}>
                     {point.semestre}
                   </Text>
@@ -122,28 +155,30 @@ const PerformanceScreen: FC = () => {
           </View>
         </View>
 
-        {/* Compétences */}
-        <View style={[styles.compCard, { backgroundColor: colors.card }]}>
-          <Text style={[styles.chartTitle, { color: colors.text }]}>
-            Compétences par domaine
-          </Text>
-          {COMPETENCES.map((comp) => (
-            <View key={comp.label} style={styles.compItem}>
-              <View style={styles.compHeader}>
-                <Text style={[styles.compLabel, { color: colors.text }]}>{comp.label}</Text>
-                <Text style={[styles.compScore, { color: comp.color }]}>{comp.score}%</Text>
+        {/* Compétences dynamiques */}
+        {competences.length > 0 && (
+          <View style={[styles.compCard, { backgroundColor: colors.card }]}>
+            <Text style={[styles.chartTitle, { color: colors.text }]}>
+              Compétences par domaine
+            </Text>
+            {competences.map((comp) => (
+              <View key={comp.label} style={styles.compItem}>
+                <View style={styles.compHeader}>
+                  <Text style={[styles.compLabel, { color: colors.text }]}>{comp.label}</Text>
+                  <Text style={[styles.compScore, { color: comp.color }]}>{comp.score}%</Text>
+                </View>
+                <View style={[styles.compBar, { backgroundColor: colors.border }]}>
+                  <View style={[
+                    styles.compFill,
+                    { width: `${comp.score}%`, backgroundColor: comp.color },
+                  ]} />
+                </View>
               </View>
-              <View style={[styles.compBar, { backgroundColor: colors.border }]}>
-                <View style={[
-                  styles.compFill,
-                  { width: `${comp.score}%`, backgroundColor: comp.color },
-                ]} />
-              </View>
-            </View>
-          ))}
-        </View>
+            ))}
+          </View>
+        )}
 
-        {/* Conseils */}
+        {/* Conseil 100% automatisé selon les notes */}
         <View style={[styles.adviceCard, { backgroundColor: `${colors.primary}10` }]}>
           <View style={styles.adviceHeader}>
             <Ionicons name="bulb-outline" size={20} color={colors.primary} />
@@ -152,8 +187,9 @@ const PerformanceScreen: FC = () => {
             </Text>
           </View>
           <Text style={[styles.adviceText, { color: colors.text }]}>
-            Votre progression est régulière. Concentrez-vous sur la sécurité informatique
-            et l'algorithmique pour améliorer votre moyenne générale.
+            {matiereFaible.score < 65 
+              ? `Votre progression globale est intéressante, mais le domaine "${matiereFaible.label}" nécessite des efforts immédiats pour sécuriser votre semestre.`
+              : `Excellent travail ! Vos résultats sont réguliers. Continuez à maintenir ce rythme sur l'ensemble de vos modules.`}
           </Text>
         </View>
 
@@ -161,7 +197,6 @@ const PerformanceScreen: FC = () => {
     </View>
   );
 };
-
 export default PerformanceScreen;
 
 const styles = StyleSheet.create({

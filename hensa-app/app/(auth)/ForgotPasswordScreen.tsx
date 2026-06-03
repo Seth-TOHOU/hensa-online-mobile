@@ -16,7 +16,8 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { AuthStackParamList } from '../../types/navigation';
 import { forgotPassword, resetPassword } from '../../services/authService';
 import { ApiError } from '../../services/api';
-import colors from '../../constants/colors';
+import { useTheme } from '../../theme/ThemeContext';
+import type { AppColors } from '../../theme/colors';
 
 type NavProp = NativeStackNavigationProp<AuthStackParamList, 'ForgotPassword'>;
 
@@ -61,6 +62,8 @@ interface FormErrors {
 
 const ForgotPasswordScreen: FC = () => {
   const navigation = useNavigation<NavProp>();
+  const { colors } = useTheme();
+  const styles = makeStyles(colors);
 
   const [step, setStep]                 = useState<Step>('email');
   const [email, setEmail]               = useState('');
@@ -91,7 +94,6 @@ const ForgotPasswordScreen: FC = () => {
 
     try {
       await forgotPassword(email);
-      // Le backend répond toujours 200 (anti-énumération) → on passe à l'étape OTP
       setOtp('');
       setPassword('');
       setConfirm('');
@@ -127,7 +129,6 @@ const ForgotPasswordScreen: FC = () => {
 
     try {
       await resetPassword(email, otp, password);
-      // Succès : on affiche le message inline, pas d'Alert (non supporté sur Expo Web)
       setSuccess(true);
       setLoading(false);
     } catch (error) {
@@ -143,11 +144,13 @@ const ForgotPasswordScreen: FC = () => {
   return (
     <KeyboardAvoidingView
       style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
     >
       <ScrollView
         contentContainerStyle={styles.container}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
       >
         {/* Bouton retour */}
         <TouchableOpacity
@@ -362,7 +365,7 @@ export default ForgotPasswordScreen;
 
 // ── Styles ────────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: AppColors) => StyleSheet.create({
   flex: {
     flex: 1,
     backgroundColor: colors.background,
@@ -391,7 +394,7 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 18,
-    backgroundColor: `${colors.primary}15`,
+    backgroundColor: `${colors.primary}20`,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
@@ -412,7 +415,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: `${colors.danger}15`,
+    backgroundColor: `${colors.danger}20`,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -500,7 +503,7 @@ const styles = StyleSheet.create({
     width: 96,
     height: 96,
     borderRadius: 48,
-    backgroundColor: `${colors.success}15`,
+    backgroundColor: `${colors.success}20`,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 8,

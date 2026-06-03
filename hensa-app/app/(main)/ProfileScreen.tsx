@@ -1,4 +1,4 @@
-import { FC, useState } from 'react';
+import { FC, useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -12,6 +12,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  RefreshControl, // Récupération du composant de rafraîchissement
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
@@ -20,7 +21,7 @@ import AvatarPlaceholder from '../../components/AvatarPlaceholder';
 import { useTheme } from '../../theme/ThemeContext';
 import { UserRole } from '../../types';
 import { useNavigation } from '@react-navigation/native';
-import colors from '../../constants/colors';
+import api from '../../services/api';
 
 // ── Config rôles ─────────────────────────────────────────────
 const ROLE_CONFIG: Record<UserRole, { label: string; color: string; icon: string }> = {
@@ -39,11 +40,13 @@ const getAvatarColor = (id: number) => AVATAR_COLORS[id % AVATAR_COLORS.length];
 interface SectionProps {
   title: string;
   children: React.ReactNode;
-  colors: any;
+  colors: ReturnType<typeof useTheme>['colors'];
 }
 const Section: FC<SectionProps> = ({ title, children, colors }) => (
   <View style={styles.section}>
-    <Text style={[styles.sectionTitle, { color: colors.text }]}>{title}</Text>
+    {title ? (
+      <Text style={[styles.sectionTitle, { color: colors.textLight }]}>{title}</Text>
+    ) : null}
     <View style={[styles.sectionCard, { backgroundColor: colors.card }]}>{children}</View>
   </View>
 );
@@ -58,7 +61,7 @@ interface RowItemProps {
   rightElement?: React.ReactNode;
   danger?: boolean;
   isLast?: boolean;
-  colors: any;
+  colors: ReturnType<typeof useTheme>['colors'];
 }
 const RowItem: FC<RowItemProps> = ({
   icon, iconColor, label, value, onPress,
@@ -67,76 +70,129 @@ const RowItem: FC<RowItemProps> = ({
 }) => {
   const finalIconColor = iconColor || colors.primary;
   return (
-  <TouchableOpacity
-    style={[styles.rowItem, isLast && styles.rowItemLast]}
-    onPress={onPress}
-    activeOpacity={onPress ? 0.7 : 1}
-    disabled={!onPress && !rightElement}
-  >
-    <View style={[styles.rowIcon, { backgroundColor: `${finalIconColor}15` }]}>
-      <Ionicons name={icon as any} size={20} color={finalIconColor} />
-    </View>
-    <Text style={[styles.rowLabel, danger && styles.rowLabelDanger]}>
-      {label}
-    </Text>
-    <View style={styles.rowRight}>
-      {value && <Text style={styles.rowValue} numberOfLines={1}>{value}</Text>}
-      {rightElement}
-      {onPress && !rightElement && (
-        <Ionicons name="chevron-forward" size={16} color={colors.textLight} />
-      )}
-    </View>
-  </TouchableOpacity>
+    <TouchableOpacity
+      style={[
+        styles.rowItem,
+        { borderBottomColor: colors.border },
+        isLast && styles.rowItemLast,
+      ]}
+      onPress={onPress}
+      activeOpacity={onPress ? 0.7 : 1}
+      disabled={!onPress && !rightElement}
+    >
+      <View style={[styles.rowIcon, { backgroundColor: `${finalIconColor}15` }]}>
+        <Ionicons name={icon as any} size={20} color={finalIconColor} />
+      </View>
+      <Text style={[
+        styles.rowLabel,
+        { color: danger ? colors.danger : colors.text },
+      ]}>
+        {label}
+      </Text>
+      <View style={styles.rowRight}>
+        {value && (
+          <Text style={[styles.rowValue, { color: colors.textLight }]} numberOfLines={1}>
+            {value}
+          </Text>
+        )}
+        {rightElement}
+        {onPress && !rightElement && (
+          <Ionicons name="chevron-forward" size={16} color={colors.textLight} />
+        )}
+      </View>
+    </TouchableOpacity>
   );
 };
 
 // ── Écran principal ───────────────────────────────────────────
 const ProfileScreen: FC = () => {
   const navigation = useNavigation();
-  
-  const user   = useAuthStore((state) => state.user);
-  const logout = useAuthStore((state) => state.logout);
 
-  // theme
+  const user       = useAuthStore((state) => state.user);
+  const logout     = useAuthStore((state) => state.logout);
+  const updateUser = useAuthStore((state) => state.updateUser);
+
   const { colors, isDark, toggleTheme } = useTheme();
-  
 
   const [notifications, setNotifications] = useState(true);
   const [showEditModal, setShowEditModal] = useState(false);
   const [saving, setSaving]               = useState(false);
+  const [refreshing, setRefreshing]       = useState(false);
 
-  // Formulaire édition
-  const [editNom,    setEditNom]    = useState(user?.nom    ?? '');
-  const [editPrenom, setEditPrenom] = useState(user?.prenom ?? '');
-  const [editEmail,  setEditEmail]  = useState(user?.email  ?? '');
+  // States du formulaire de modification
+  const [editNom,    setEditNom]    = useState('');
+  const [editPrenom, setEditPrenom] = useState('');
+  const [editEmail,  setEditEmail]  = useState('');
+  const [stats, setStats] = useState({ publications: 0, conversations: 0, likes: 0 });
 
-  const updateUser = useAuthStore((state) => state.updateUser);
+  const handleOpenEditModal = () => {
+    setEditNom(user?.nom ?? '');
+    setEditPrenom(user?.prenom ?? '');
+    setEditEmail(user?.email ?? '');
+    setShowEditModal(true);
+  };
+
+  // ── Fonction centrale de chargement / rafraîchissement ──
+  const fetchAllProfileData = async () => {
+    if (!user) return;
+    try {
+      // 1. Récupération des statistiques
+      try {
+        const { data } = await api.get('/profil/stats');
+        setStats({
+          publications: data.publications_count ?? 0,
+          conversations: data.conversations_count ?? 0,
+          likes: data.likes_count ?? 0,
+        });
+      } catch (error) {
+        const { data: pubs } = await api.get<any[]>('/profil/publications');
+        const totalLikes = pubs.reduce((sum, p) => sum + (p.likes_count ?? 0), 0);
+        setStats(prev => ({
+          ...prev,
+          publications: pubs.length,
+          likes: totalLikes,
+        }));
+      }
+
+      // 2. Récupération des infos utilisateur (Met à jour le sous-objet cursus)
+      const { data: refreshedUser } = await api.get('/profil/me');
+      updateUser(refreshedUser);
+
+    } catch (err) {
+      console.error("Erreur lors de l'actualisation du profil:", err);
+    }
+  };
+
+  // Chargement initial
+  useEffect(() => {
+    fetchAllProfileData();
+  }, [user?.id]);
+
+  // Déclencheur du Pull-to-Refresh
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await fetchAllProfileData();
+    setRefreshing(false);
+  }, [user?.id]);
 
   if (!user) return null;
-
   const roleConfig = ROLE_CONFIG[user.role];
 
-  // ── Déconnexion ────────────────────────────────────
   const handleLogout = () => {
     Alert.alert(
       'Déconnexion',
       'Voulez-vous vraiment vous déconnecter ?',
       [
         { text: 'Annuler', style: 'cancel' },
-        {
-          text: 'Déconnecter',
-          style: 'destructive',
-          onPress: () => logout(),
-        },
+        { text: 'Déconnecter', style: 'destructive', onPress: () => logout() },
       ]
     );
   };
 
-  // ── Modifier photo ─────────────────────────────────
   const handleChangePhoto = async () => {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== 'granted') {
-      Alert.alert('Permission refusée', 'Autorisez l\'accès à la galerie.');
+      Alert.alert('Permission refusée', "Autorisez l'accès à la galerie.");
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -145,25 +201,53 @@ const ProfileScreen: FC = () => {
       aspect: [1, 1],
       quality: 0.8,
     });
-    if (!result.canceled && result.assets[0]) {
-      updateUser({ photo: result.assets[0].uri });
+    if (result.canceled || !result.assets[0]) return;
+
+    const asset = result.assets[0];
+    const formData = new FormData();
+    formData.append('photo', {
+      uri:   asset.uri,
+      name: asset.fileName ?? `photo-${Date.now()}.jpg`,
+      type: asset.mimeType ?? 'image/jpeg',
+    } as any);
+
+    try {
+      const { data } = await api.patch('/profil/photo', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      updateUser({ photo: data.photo_profil });
+    } catch (error) {
+      Alert.alert('Erreur', "Impossible de mettre à jour la photo.");
     }
   };
 
-  // ── Sauvegarder profil ─────────────────────────────
   const handleSave = async () => {
-    if (!editNom.trim() || !editPrenom.trim() || !editEmail.trim()) {
-      Alert.alert('Erreur', 'Tous les champs sont requis.');
+    const cleanNom = editNom.trim();
+    const cleanPrenom = editPrenom.trim();
+    const cleanEmail = editEmail.trim();
+
+    if (!cleanNom || !cleanPrenom || !cleanEmail) {
+      Alert.alert('Champs requis', 'Veuillez remplir le nom, le prénom et l’email.');
       return;
     }
+
     setSaving(true);
     try {
-      // Mock — remplace par appel API quand le back est prêt
-      await new Promise((r) => setTimeout(r, 800));
-      updateUser({ nom: editNom, prenom: editPrenom, email: editEmail });
+      const { data } = await api.patch('/profil', { 
+        nom: cleanNom, 
+        prenom: cleanPrenom, 
+        email: cleanEmail 
+      });
+      
+      updateUser({ 
+        nom: data.nom ?? cleanNom, 
+        prenom: data.prenom ?? cleanPrenom, 
+        email: data.email ?? cleanEmail 
+      });
+      
       setShowEditModal(false);
-    } catch {
-      Alert.alert('Erreur', 'Impossible de sauvegarder.');
+    } catch (error) {
+      Alert.alert('Erreur', 'Impossible de sauvegarder les modifications.');
     } finally {
       setSaving(false);
     }
@@ -172,12 +256,21 @@ const ProfileScreen: FC = () => {
   return (
     <>
       <ScrollView
-        style={[styles.container, {backgoundColor: colors.background}]}
+        style={[styles.container, { backgroundColor: colors.feed }]}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+            progressBackgroundColor={colors.card}
+          />
+        }
       >
         {/* ── Carte profil ── */}
-        <View style={styles.profileCard}>
+        <View style={[styles.profileCard, { backgroundColor: colors.background }]}>
 
           {/* Avatar */}
           <TouchableOpacity
@@ -188,79 +281,121 @@ const ProfileScreen: FC = () => {
             <AvatarPlaceholder
               nom={user.nom}
               prenom={user.prenom}
+              photoProfil={user.photo}
               size={88}
               fontSize={30}
               backgroundColor={getAvatarColor(user.id)}
+              navigable={false}
             />
-            <View style={styles.cameraBtn}>
+            <View style={[
+              styles.cameraBtn,
+              { backgroundColor: colors.primary, borderColor: colors.background },
+            ]}>
               <Ionicons name="camera" size={14} color="#fff" />
             </View>
           </TouchableOpacity>
 
-          {/* Nom */}
-          <Text style={styles.profileName}>
+          {/* Nom complet */}
+          <Text style={[styles.profileName, { color: colors.text }]}>
             {user.prenom} {user.nom}
           </Text>
-          <Text style={styles.profileEmail}>{user.email}</Text>
+          <Text style={[styles.profileEmail, { color: colors.textLight }]}>
+            {user.email}
+          </Text>
 
           {/* Badge rôle */}
-          <View style={[
-            styles.roleBadge,
-            { backgroundColor: `${roleConfig.color}15` },
-          ]}>
-            <Ionicons
-              name={roleConfig.icon as any}
-              size={14}
-              color={roleConfig.color}
-            />
+          <View style={[styles.roleBadge, { backgroundColor: `${roleConfig.color}15` }]}>
+            <Ionicons name={roleConfig.icon as any} size={14} color={roleConfig.color} />
             <Text style={[styles.roleText, { color: roleConfig.color }]}>
               {roleConfig.label}
             </Text>
           </View>
 
           {/* Stats */}
-          <View style={styles.statsRow}>
+          <View style={[styles.statsRow, { backgroundColor: colors.secondary }]}>
             <View style={styles.statItem}>
-              <Text style={styles.statValue}>12</Text>
-              <Text style={styles.statLabel}>Publications</Text>
+              <Text style={[styles.statValue, { color: colors.text }]}>{stats.publications}</Text>
+              <Text style={[styles.statLabel, { color: colors.textLight }]}>Publications</Text>
             </View>
-            <View style={styles.statDivider} />
+            <View style={[styles.statDivider, { backgroundColor: colors.border }]} />
+            
+            <View style={[styles.statDivider, { backgroundColor: colors.border }]} />
             <View style={styles.statItem}>
-              <Text style={styles.statValue}>3</Text>
-              <Text style={styles.statLabel}>Conversations</Text>
-            </View>
-            <View style={styles.statDivider} />
-            <View style={styles.statItem}>
-              <Text style={styles.statValue}>48</Text>
-              <Text style={styles.statLabel}>Likes reçus</Text>
+              <Text style={[styles.statValue, { color: colors.text }]}>{stats.likes}</Text>
+              <Text style={[styles.statLabel, { color: colors.textLight }]}>Likes reçus</Text>
             </View>
           </View>
 
           {/* Bouton modifier */}
           <TouchableOpacity
-            style={styles.editBtn}
-            onPress={() => setShowEditModal(true)}
+            style={[styles.editBtn, { borderColor: colors.primary }]}
+            onPress={handleOpenEditModal}
             activeOpacity={0.85}
           >
             <Ionicons name="pencil-outline" size={16} color={colors.primary} />
-            <Text style={styles.editBtnText}>Modifier le profil</Text>
+            <Text style={[styles.editBtnText, { color: colors.primary }]}>
+              Modifier le profil
+            </Text>
           </TouchableOpacity>
         </View>
 
-        {/* ── Infos spécifiques au rôle ── */}
+        {/* ── Infos spécifiques : ETUDIANT ── */}
         {user.role === 'ETUDIANT' && (
           <Section title="Mon cursus" colors={colors}>
-            <RowItem icon="school-outline"   label="Filière"  value="Développement web" onPress={() => {}} colors={colors} />
-            <RowItem icon="layers-outline"   label="Niveau"   value="Licence 3"         onPress={() => {}} colors={colors} />
-            <RowItem icon="card-outline"     label="Matricule" value="2026-DÉVELOPPEMENT WEB-0002" colors={colors} />
-            <RowItem icon="calendar-outline" label="Année"    value="2026-2027" isLast colors={colors} />
+            <View style={[styles.cursusGrid, { borderColor: colors.border }]}>
+
+              <View style={[styles.cursusCell, styles.cursusCellBorderRight, styles.cursusCellBorderBottom, { borderColor: colors.border }]}>
+                <View style={styles.cursusCellLabel}>
+                  <Ionicons name="business-outline" size={12} color={colors.textLight} />
+                  <Text style={[styles.cursusCellLabelText, { color: colors.textLight }]}>Filière</Text>
+                </View>
+                <Text style={[styles.cursusCellValue, { color: colors.text }]} numberOfLines={1}>
+                  {user.cursus?.filiere || 'Non renseignée'}
+                </Text>
+              </View>
+
+              <View style={[styles.cursusCell, styles.cursusCellBorderBottom, { borderColor: colors.border }]}>
+                <View style={styles.cursusCellLabel}>
+                  <Ionicons name="layers-outline" size={12} color={colors.textLight} />
+                  <Text style={[styles.cursusCellLabelText, { color: colors.textLight }]}>Niveau</Text>
+                </View>
+                <Text style={[styles.cursusCellValue, { color: colors.text }]} numberOfLines={1}>
+                  {user.cursus?.niveau || 'Non renseigné'}
+                </Text>
+              </View>
+
+              <View style={[styles.cursusCell, styles.cursusCellBorderRight, { borderColor: colors.border }]}>
+                <View style={styles.cursusCellLabel}>
+                  <Ionicons name="card-outline" size={12} color={colors.textLight} />
+                  <Text style={[styles.cursusCellLabelText, { color: colors.textLight }]}>Matricule</Text>
+                </View>
+                <Text
+                  style={[styles.cursusCellValue, styles.cursusCellMono, { color: colors.text, fontSize: 12 }]}
+                  numberOfLines={1}
+                >
+                  {user.cursus?.matricule || 'N/A'}
+                </Text>
+              </View>
+
+              <View style={styles.cursusCell}>
+                <View style={styles.cursusCellLabel}>
+                  <Ionicons name="calendar-outline" size={12} color={colors.textLight} />
+                  <Text style={[styles.cursusCellLabelText, { color: colors.textLight }]}>Année</Text>
+                </View>
+                <Text style={[styles.cursusCellValue, { color: colors.text }]} numberOfLines={1}>
+                  {user.cursus?.annee_universitaire || 'Non spécifiée'}
+                </Text>
+              </View>
+
+            </View>
           </Section>
         )}
 
+        {/* ── Infos spécifiques : ENSEIGNANT ── */}
         {user.role === 'ENSEIGNANT' && (
           <Section title="Mon profil enseignant" colors={colors}>
-            <RowItem icon="ribbon-outline"   label="Grade"      value="Docteur"           onPress={() => {}} colors={colors} />
-            <RowItem icon="flask-outline"    label="Spécialité" value="Gestion des projets" onPress={() => {}} isLast colors={colors} />
+            <RowItem icon="ribbon-outline" label="Grade" value={user.grade || 'Non renseigné'} onPress={() => {}} colors={colors} />
+            <RowItem icon="flask-outline" label="Spécialité" value={user.specialite || 'Non renseignée'} onPress={() => {}} isLast colors={colors} />
           </Section>
         )}
 
@@ -303,40 +438,14 @@ const ProfileScreen: FC = () => {
 
         {/* ── À propos ── */}
         <Section title="À propos" colors={colors}>
-          <RowItem
-            icon="information-circle-outline"
-            iconColor="#059669"
-            label="Version de l'app"
-            value="1.0.0"
-            colors={colors}
-          />
-          <RowItem
-            icon="document-text-outline"
-            iconColor="#059669"
-            label="Conditions d'utilisation"
-            onPress={() => Alert.alert('CGU', 'Conditions d\'utilisation HENSA.')}
-            colors={colors}
-          />
-          <RowItem
-            icon="shield-outline"
-            iconColor="#059669"
-            label="Politique de confidentialité"
-            onPress={() => Alert.alert('Confidentialité', 'Politique de confidentialité HENSA.')}
-            colors={colors}
-          />
-          <RowItem
-            icon="megaphone-outline"
-            iconColor="#059669"
-            label="Annonces"
-            onPress={() => navigation.navigate('Annonces' as any)}
-            isLast
-            colors={colors}
-          />
-         
+          <RowItem icon="information-circle-outline" iconColor="#059669" label="Version de l'app" value="1.0.0" colors={colors} />
+          <RowItem icon="document-text-outline" iconColor="#059669" label="Conditions d'utilisation" onPress={() => Alert.alert('CGU', "Conditions d'utilisation HENSA.")} colors={colors} />
+          <RowItem icon="shield-outline" iconColor="#059669" label="Politique de confidentialité" onPress={() => Alert.alert('Confidentialité', 'Politique de confidentialité HENSA.')} colors={colors} />
+          <RowItem icon="megaphone-outline" iconColor="#059669" label="Annonces" onPress={() => navigation.navigate('Annonces' as any)} isLast colors={colors} />
         </Section>
 
         {/* ── Déconnexion ── */}
-        <Section title="" colors={colors}>
+        <Section title="Déconnexion" colors={colors}>
           <RowItem
             icon="log-out-outline"
             iconColor={colors.danger}
@@ -348,7 +457,7 @@ const ProfileScreen: FC = () => {
           />
         </Section>
 
-        <Text style={styles.footer}>
+        <Text style={[styles.footer, { color: colors.textLight }]}>
           © {new Date().getFullYear()} HENSA — Tous droits réservés
         </Text>
       </ScrollView>
@@ -364,22 +473,18 @@ const ProfileScreen: FC = () => {
           style={styles.modalOverlay}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { backgroundColor: colors.background }]}>
 
             {/* Header */}
-            <View style={styles.modalHeader}>
+            <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
               <TouchableOpacity onPress={() => setShowEditModal(false)}>
-                <Text style={styles.modalCancel}>Annuler</Text>
+                <Text style={[styles.modalCancel, { color: colors.textLight }]}>Annuler</Text>
               </TouchableOpacity>
-              <Text style={styles.modalTitle}>Modifier le profil</Text>
-              <TouchableOpacity
-                onPress={handleSave}
-                disabled={saving}
-                style={styles.modalSaveBtn}
-              >
+              <Text style={[styles.modalTitle, { color: colors.text }]}>Modifier le profil</Text>
+              <TouchableOpacity onPress={handleSave} disabled={saving} style={styles.modalSaveBtn}>
                 {saving
                   ? <ActivityIndicator size="small" color={colors.primary} />
-                  : <Text style={styles.modalSaveText}>Sauvegarder</Text>
+                  : <Text style={[styles.modalSaveText, { color: colors.primary }]}>Sauvegarder</Text>
                 }
               </TouchableOpacity>
             </View>
@@ -391,14 +496,16 @@ const ProfileScreen: FC = () => {
               {[
                 { label: 'Prénom', value: editPrenom, setter: setEditPrenom, placeholder: 'Votre prénom' },
                 { label: 'Nom',    value: editNom,    setter: setEditNom,    placeholder: 'Votre nom'    },
-                { label: 'Email',  value: editEmail,  setter: setEditEmail,  placeholder: 'Votre email',
-                  keyboard: 'email-address' as const },
+                { label: 'Email',  value: editEmail,  setter: setEditEmail,  placeholder: 'Votre email', keyboard: 'email-address' as const },
               ].map((field) => (
                 <View key={field.label} style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>{field.label}</Text>
-                  <View style={styles.inputWrapper}>
+                  <Text style={[styles.inputLabel, { color: colors.text }]}>{field.label}</Text>
+                  <View style={[
+                    styles.inputWrapper,
+                    { backgroundColor: colors.secondary, borderColor: colors.border },
+                  ]}>
                     <TextInput
-                      style={styles.input}
+                      style={[styles.input, { color: colors.text }]}
                       value={field.value}
                       onChangeText={field.setter}
                       placeholder={field.placeholder}
@@ -419,24 +526,18 @@ const ProfileScreen: FC = () => {
 
 export default ProfileScreen;
 
-// ── Styles ────────────────────────────────────────────────────
+// ── Styles restés identiques ──
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F0F2F5' },
+  container: { flex: 1 },
   content:   { paddingBottom: 40 },
-
-  // Carte profil
   profileCard: {
-    backgroundColor: colors.background,
     alignItems: 'center',
     paddingTop: 60,
     paddingBottom: 24,
     paddingHorizontal: 24,
     marginBottom: 16,
   },
-  avatarWrapper: {
-    position: 'relative',
-    marginBottom: 14,
-  },
+  avatarWrapper: { position: 'relative', marginBottom: 14 },
   cameraBtn: {
     position: 'absolute',
     bottom: 2,
@@ -444,23 +545,12 @@ const styles = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
-    borderColor: colors.background,
   },
-  profileName: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: colors.text,
-    marginBottom: 4,
-  },
-  profileEmail: {
-    fontSize: 14,
-    color: colors.textLight,
-    marginBottom: 12,
-  },
+  profileName:  { fontSize: 22, fontWeight: '800', marginBottom: 4 },
+  profileEmail: { fontSize: 14, marginBottom: 12 },
   roleBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -470,42 +560,19 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     marginBottom: 20,
   },
-  roleText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-
-  // Stats
+  roleText: { fontSize: 13, fontWeight: '700' },
   statsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     width: '100%',
-    backgroundColor: colors.secondary,
     borderRadius: 16,
     paddingVertical: 16,
     marginBottom: 16,
   },
-  statItem: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  statValue: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: colors.text,
-  },
-  statLabel: {
-    fontSize: 12,
-    color: colors.textLight,
-    marginTop: 2,
-  },
-  statDivider: {
-    width: 1,
-    height: 32,
-    backgroundColor: colors.border,
-  },
-
-  // Bouton modifier
+  statItem:    { flex: 1, alignItems: 'center' },
+  statValue:   { fontSize: 20, fontWeight: '800' },
+  statLabel:   { fontSize: 12, marginTop: 2 },
+  statDivider: { width: 1, height: 32 },
   editBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -514,47 +581,27 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 20,
     borderWidth: 1.5,
-    borderColor: colors.primary,
   },
-  editBtnText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.primary,
-  },
-
-  // Sections
-  section: {
-    marginBottom: 16,
-    paddingHorizontal: 16,
-  },
+  editBtnText: { fontSize: 14, fontWeight: '600' },
+  section:      { marginBottom: 16, paddingHorizontal: 16 },
   sectionTitle: {
     fontSize: 13,
     fontWeight: '700',
-    color: colors.textLight,
     textTransform: 'uppercase',
     letterSpacing: 0.8,
     marginBottom: 8,
     paddingLeft: 4,
   },
-  sectionCard: {
-    backgroundColor: colors.background,
-    borderRadius: 16,
-    overflow: 'hidden',
-  },
-
-  // Row items
+  sectionCard: { borderRadius: 16, overflow: 'hidden' },
   rowItem: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 13,
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
     gap: 12,
   },
-  rowItemLast: {
-    borderBottomWidth: 0,
-  },
+  rowItemLast: { borderBottomWidth: 0 },
   rowIcon: {
     width: 36,
     height: 36,
@@ -563,43 +610,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     flexShrink: 0,
   },
-  rowLabel: {
-    flex: 1,
-    fontSize: 15,
-    color: colors.text,
-    fontWeight: '500',
-  },
-  rowLabelDanger: {
-    color: colors.danger,
-  },
+  rowLabel: { flex: 1, fontSize: 15, fontWeight: '500' },
   rowRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     maxWidth: '45%',
   },
-  rowValue: {
-    fontSize: 13,
-    color: colors.textLight,
-    textAlign: 'right',
-  },
-
-  // Footer
-  footer: {
-    textAlign: 'center',
-    fontSize: 12,
-    color: colors.textLight,
-    marginTop: 8,
-  },
-
-  // Modal
+  rowValue: { fontSize: 13, textAlign: 'right' },
+  footer: { textAlign: 'center', fontSize: 12, marginTop: 8 },
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'flex-end',
   },
   modalContent: {
-    backgroundColor: colors.background,
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     maxHeight: '85%',
@@ -611,31 +636,52 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
   },
-  modalTitle:    { fontSize: 16, fontWeight: '700', color: colors.text },
-  modalCancel:   { fontSize: 15, color: colors.textLight },
+  modalTitle:    { fontSize: 16, fontWeight: '700' },
+  modalCancel:   { fontSize: 15 },
   modalSaveBtn:  { minWidth: 90, alignItems: 'flex-end' },
-  modalSaveText: { fontSize: 15, color: colors.primary, fontWeight: '700' },
+  modalSaveText: { fontSize: 15, fontWeight: '700' },
   modalBody:     { padding: 16, paddingBottom: 40 },
   inputGroup:    { marginBottom: 16 },
-  inputLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.text,
-    marginBottom: 8,
-  },
+  inputLabel:    { fontSize: 13, fontWeight: '600', marginBottom: 8 },
   inputWrapper: {
-    backgroundColor: colors.secondary,
     borderRadius: 12,
     borderWidth: 1.5,
-    borderColor: colors.border,
     paddingHorizontal: 14,
     height: 50,
     justifyContent: 'center',
   },
-  input: {
-    fontSize: 15,
-    color: colors.text,
+  input: { fontSize: 15 },
+  cursusGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  cursusCell: {
+    width: '50%',
+    padding: 14,
+  },
+  cursusCellBorderRight: {
+    borderRightWidth: 0.5,
+  },
+  cursusCellBorderBottom: {
+    borderBottomWidth: 0.5,
+  },
+  cursusCellLabel: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginBottom: 4,
+  },
+  cursusCellLabelText: {
+    fontSize: 11,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  cursusCellValue: {
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  cursusCellMono: {
+    fontFamily: Platform.OS === 'ios' ? 'Courier New' : 'monospace',
   },
 });

@@ -3,7 +3,7 @@ import {
   View, Text, FlatList, TouchableOpacity,
   StyleSheet, RefreshControl, ActivityIndicator,
   TextInput, Modal, KeyboardAvoidingView,
-  Platform, Image, ScrollView, StatusBar,
+  Platform, Image, ScrollView, StatusBar, Share
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
@@ -62,11 +62,12 @@ interface PostCardProps {
   onRequestDelete: (id: number) => void;
   onComment:       (post: Publication) => void;
   onImagePress:    (images: string[], index: number) => void;
+  onShare: (post: Publication) => void;
   colors:          any;
 }
 
 const PostCard: FC<PostCardProps> = ({
-  post, currentUserId, onLike, onRequestDelete, onComment, onImagePress, colors,
+  post, currentUserId, onLike, onRequestDelete, onComment, onImagePress, onShare, colors,
 }) => (
   <View style={[s.card, { backgroundColor: colors.background }]}>
 
@@ -74,9 +75,12 @@ const PostCard: FC<PostCardProps> = ({
     <View style={s.cardHeader}>
       <AvatarPlaceholder
         nom={post.auteur.nom} prenom={post.auteur.prenom}
+        photoProfil={post.auteur.photo}
+        userId={post.auteur.id}
         size={44} fontSize={15}
         backgroundColor={getAvatarColor(post.auteur.id)}
-      />
+        
+        />
       <View style={s.cardHeaderInfo}>
         <View style={s.cardHeaderRow}>
           <Text style={[s.authorName, { color: colors.text }]}>
@@ -162,7 +166,7 @@ const PostCard: FC<PostCardProps> = ({
         <Ionicons name="chatbubble-outline" size={20} color={colors.textLight} />
         <Text style={[s.actionCount, { color: colors.textLight }]}>{post.comments_count}</Text>
       </TouchableOpacity>
-      <TouchableOpacity style={s.actionBtn} activeOpacity={0.7}>
+      <TouchableOpacity style={s.actionBtn} activeOpacity={0.7} onPress={() => onShare(post)}>
         <Ionicons name="share-social-outline" size={22} color={colors.textLight} />
       </TouchableOpacity>
     </View>
@@ -228,7 +232,11 @@ const FeedScreen: FC = () => {
 
     socket.on('new_publication', (raw: any) => {
       const pub = mapPublication(raw);
-      setPosts((prev) => prev.some((p) => p.id === pub.id) ? prev : [pub, ...prev]);
+      // On s'assure de NE PAS ajouter le post si son ID existe déjà
+      setPosts((prev) => {
+        if (prev.some((p) => p.id === pub.id)) return prev;
+        return [pub, ...prev];
+      });
     });
 
     socket.on('update_likes', ({ pubId, nb_likes }: SocketLikePayload) => {
@@ -381,6 +389,21 @@ const FeedScreen: FC = () => {
     finally { setSendingComment(false); }
   };
 
+  // Partage
+    const handleShare = useCallback(async (post: Publication) => {
+    try {
+      const messagePartage = `${post.auteur.prenom} ${post.auteur.nom} a publié sur HENSA :\n\n"${post.contenu}"\n\nRejoins l'application pour voir les photos !`;
+      
+      await Share.share({
+        message: messagePartage,
+        // Sur iOS, on peut ajouter un titre spécifique
+        title: `Publication de ${post.auteur.prenom}`,
+      });
+    } catch (error) {
+      console.log("Erreur lors du partage :", error);
+    }
+  }, []);
+
   // ── ListHeader ────────────────────────────────────────────────────────────
 
   const ListHeader = (
@@ -392,6 +415,8 @@ const FeedScreen: FC = () => {
       {user && (
         <AvatarPlaceholder
           nom={user.nom} prenom={user.prenom}
+          photoProfil={user.photo}
+          userId={user.id}
           size={38} fontSize={13}
           backgroundColor={getAvatarColor(user.id)}
         />
@@ -423,7 +448,7 @@ const FeedScreen: FC = () => {
       />
 
       {/* Top bar — utilise paddingTop dynamique pour ne pas chevaucher la barre d'état */}
-      <View style={[s.topBar, { backgroundColor: colors.background, borderBottomColor: colors.border }]}>
+      <View   style={[s.topBar, { backgroundColor: colors.background, borderBottomColor: colors.border,}]}>
           <Text style={[s.topBarTitle, { color: colors.primary }]}>HENSA</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
             <TouchableOpacity
@@ -442,7 +467,7 @@ const FeedScreen: FC = () => {
       {/* Feed */}
       <FlatList
         data={posts}
-        keyExtractor={(item) => item.id.toString()}
+        keyExtractor={(item, index) => `post-${item.id}-${index}`}
         renderItem={({ item }) => (
           <PostCard
             post={item}
@@ -451,6 +476,7 @@ const FeedScreen: FC = () => {
             onRequestDelete={setDeleteTargetId}
             onComment={openComments}
             onImagePress={openLightbox}
+            onShare={handleShare}
             colors={colors}
           />
         )}
@@ -541,6 +567,8 @@ const FeedScreen: FC = () => {
             <View style={s.modalAuthor}>
               <AvatarPlaceholder
                 nom={user?.nom ?? ''} prenom={user?.prenom ?? ''}
+                userId={user?.id}
+                photoProfil={user?.photo ?? ''}
                 size={44} fontSize={15}
                 backgroundColor={getAvatarColor(user?.id ?? 0)}
               />
@@ -625,7 +653,7 @@ const FeedScreen: FC = () => {
             ) : (
               <FlatList
                 data={commentaires}
-                keyExtractor={(item) => item.id.toString()}
+                keyExtractor={(item, index) => `comment-${item.id}-${index}`}
                 contentContainerStyle={{ padding: 16, gap: 16 }}
                 ListEmptyComponent={
                   <Text style={[s.emptyText, { color: colors.textLight, marginTop: 32, textAlign: 'center' }]}>
@@ -636,6 +664,8 @@ const FeedScreen: FC = () => {
                   <View style={s.commentItem}>
                     <AvatarPlaceholder
                       nom={item.nom} prenom={item.prenom}
+                      photoProfil={item.photo}
+                      userId={item.auteur_id}
                       size={36} fontSize={13}
                       backgroundColor={getAvatarColor(item.auteur_id)}
                     />
@@ -654,6 +684,8 @@ const FeedScreen: FC = () => {
             <View style={[s.commentInputRow, { borderTopColor: colors.border, backgroundColor: colors.background }]}>
               <AvatarPlaceholder
                 nom={user?.nom ?? ''} prenom={user?.prenom ?? ''}
+                photoProfil={user?.photo ?? ''}
+                userId={user?.id}
                 size={34} fontSize={12}
                 backgroundColor={getAvatarColor(user?.id ?? 0)}
               />
@@ -676,6 +708,15 @@ const FeedScreen: FC = () => {
         </KeyboardAvoidingView>
       </Modal>
 
+      {/* Bouton Flottant de Création de Post (FAB) */}
+      <TouchableOpacity
+        style={[s.fab, { backgroundColor: colors.primary }]}
+        onPress={() => setShowModal(true)}
+        activeOpacity={0.8}
+      >
+        <Ionicons name="create-outline" size={24} color="#fff" />
+      </TouchableOpacity>
+
     </View>
   );
 };
@@ -688,6 +729,23 @@ const s = StyleSheet.create({
   container:   { flex: 1 },
   centered:    { flex: 1, alignItems: 'center', justifyContent: 'center' },
   feedContent: { paddingBottom: 24 },
+
+  //fab button
+    fab: {
+    position: 'absolute',
+    bottom: 24,
+    right: 24,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    justifyContent: 'center',
+    alignItems: 'center',
+    elevation: 5, // Ombre sur Android
+    shadowColor: '#000', // Ombre sur iOS
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3.84,
+  },
 
   // Top bar — paddingTop = hauteur barre d'état (Android) ou 44 (iOS notch)
   topBar: {

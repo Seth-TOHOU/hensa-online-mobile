@@ -20,6 +20,7 @@ export type MainStackParamList = {
     conversationId:  number;
     participantName: string;
     participantId:   number;
+    participantPhoto?: string | null;
   };
   ImageViewer:   { uri: string };
   // Stats sub-screens
@@ -31,6 +32,7 @@ export type MainStackParamList = {
   Notifications: undefined;
   Annonces:       undefined;
   AnnonceDetail:  { id: number };
+  UserProfile:   { userId: number };
 };
 
 export type LoginScreenNavigationProp    = NativeStackNavigationProp<AuthStackParamList, 'Login'>;

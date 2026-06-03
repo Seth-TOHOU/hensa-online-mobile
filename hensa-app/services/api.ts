@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // ─── Configuration ────────────────────────────────────────────────────────────
 
-const BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://192.168.1.159:5000/api';
+const BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://192.168.100.11:5000/api';
 const TIMEOUT  = 10_000;
 
 // ─── Instance centrale ────────────────────────────────────────────────────────

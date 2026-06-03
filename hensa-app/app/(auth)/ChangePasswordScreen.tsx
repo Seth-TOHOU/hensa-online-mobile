@@ -14,7 +14,8 @@ import { Ionicons } from '@expo/vector-icons';
 import useAuthStore from '../../store/authStore';
 import { changePassword } from '../../services/authService';
 import { ApiError } from '../../services/api';
-import colors from '../../constants/colors';
+import { useTheme } from '../../theme/ThemeContext';
+import type { AppColors } from '../../theme/colors';
 
 // ── Validation ────────────────────────────────────────────────────────────────
 
@@ -33,6 +34,9 @@ const validateConfirm = (password: string, confirm: string): string | null => {
 // ── Composant ─────────────────────────────────────────────────────────────────
 
 const ChangePasswordScreen: FC = () => {
+  const { colors } = useTheme();
+  const styles = makeStyles(colors);
+
   const user       = useAuthStore((s) => s.user);
   const updateUser = useAuthStore((s) => s.updateUser);
 
@@ -70,10 +74,7 @@ const ChangePasswordScreen: FC = () => {
 
     try {
       await changePassword(user!.id, password);
-
-      // Met à jour le store localement → AppNavigator bascule vers MainNavigator
       await updateUser({ premiere_connexion: false });
-
     } catch (error) {
       setServerError(
         error instanceof ApiError ? error.message : 'Une erreur est survenue. Réessayez.',
@@ -229,7 +230,7 @@ export default ChangePasswordScreen;
 
 // ── Styles ────────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: AppColors) => StyleSheet.create({
   flex: {
     flex: 1,
     backgroundColor: colors.background,
@@ -249,7 +250,7 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 18,
-    backgroundColor: `${colors.primary}15`,
+    backgroundColor: `${colors.primary}20`,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
@@ -307,7 +308,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: `${colors.danger}15`,
+    backgroundColor: `${colors.danger}20`,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,

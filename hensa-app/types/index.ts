@@ -11,6 +11,10 @@ export interface User {
   role: UserRole;
   statut: UserStatut;
   premiere_connexion: boolean;
+  cursus?: CursusData | null; // <-- Ton ensemble de données imbriqué
+  // ... garde tes autres champs spécifiques aux enseignants si besoin
+  grade?: string | null;
+  specialite?: string | null;
 }
 
 export interface AuthState {
@@ -22,6 +26,14 @@ export interface AuthState {
 export interface LoginResponse {
   user: User;
   token: string;
+}
+
+export interface CursusData {
+  filiere: string | null;
+  classe: string | null;
+  niveau: string | null;
+  matricule: string | null;
+  annee_universitaire: string | null;
 }
 
 
@@ -73,7 +85,7 @@ export interface PublicationRaw {
   images:          string[];
 }
 
-export type NotificationType = 'announcement' | 'like' | 'comment' | 'message';
+export type NotificationType = 'announcement' | 'like' | 'comment' | 'message' | 'publication';
 
 export interface Notification {
   id: number;
@@ -121,7 +133,7 @@ export interface Conversation {
 }
 
 export type AudienceType = 'Tous' | 'Etudiants' | 'Enseignants';
-export type PriorityType = 'normal' | 'urgent' | 'important';
+export type PriorityType = 'normal' | 'high'
 
 export interface Annonce {
   id:         number;
